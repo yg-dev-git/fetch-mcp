@@ -2,6 +2,7 @@ import { JSDOM } from "jsdom";
 import TurndownService from "turndown";
 import is_ip_private from "private-ip";
 import { RequestPayload } from "./types.js";
+import { fetchWithProxy, getProxyConfig } from "./proxy-config.js";
 
 export class Fetcher {
   private static applyLengthLimits(text: string, maxLength: number, startIndex: number): string {
@@ -17,18 +18,27 @@ export class Fetcher {
     headers,
   }: RequestPayload): Promise<Response> {
     try {
+      // Security check: Block private IP access before any proxy configuration
       if (is_ip_private(url)) {
         throw new Error(
           `Fetcher blocked an attempt to fetch a private IP ${url}. This is to prevent a security vulnerability where a local MCP could fetch privileged local IPs and exfiltrate data.`,
         );
       }
-      const response = await fetch(url, {
+
+      // Get proxy configuration (cached for performance)
+      const proxyConfig = getProxyConfig();
+
+      // Create base fetch options with headers
+      const fetchOptions: RequestInit = {
         headers: {
           "User-Agent":
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
           ...headers,
         },
-      });
+      };
+
+      // Perform fetch with proxy support
+      const response = await fetchWithProxy(url, fetchOptions, proxyConfig);
 
       if (!response.ok) {
         throw new Error(`HTTP error: ${response.status}`);

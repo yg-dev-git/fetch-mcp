@@ -22,6 +22,7 @@
     "@modelcontextprotocol/sdk": "^1.0.4",
     "jsdom": "^25.0.1",
     "private-ip": "^3.0.2",
+    "proxy-agent": "^6.4.0",
     "turndown": "^7.2.0",
     "zod": "^3.24.1"
   },

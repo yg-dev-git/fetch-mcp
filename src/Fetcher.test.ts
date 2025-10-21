@@ -8,9 +8,30 @@ jest.mock("jsdom");
 
 jest.mock("turndown");
 
+// Mock proxy-agent module
+jest.mock('proxy-agent', () => ({
+  ProxyAgent: jest.fn().mockImplementation(() => ({
+    // Mock ProxyAgent instance
+  }))
+}));
+
+jest.mock('./proxy-config', () => ({
+  getProxyConfig: jest.fn(),
+  fetchWithProxy: jest.fn(),
+}));
+
+const { getProxyConfig, fetchWithProxy } = require('./proxy-config');
+
 describe("Fetcher", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+
+    // Default mock behavior for proxy functions
+    getProxyConfig.mockReturnValue({
+      hasProxy: false,
+      noProxy: []
+    });
+    fetchWithProxy.mockImplementation((url: string, options: any) => global.fetch(url, options));
   });
 
   const mockRequest = {
@@ -199,6 +220,151 @@ describe("Fetcher", () => {
           {
             type: "text",
             text: "Failed to fetch https://example.com: Unknown error",
+          },
+        ],
+        isError: true,
+      });
+    });
+  });
+
+  describe("proxy support", () => {
+    it("should work without proxy configuration", async () => {
+      (fetch as jest.Mock).mockResolvedValueOnce({
+        ok: true,
+        text: jest.fn().mockResolvedValueOnce(mockHtml),
+      });
+
+      const result = await Fetcher.html(mockRequest);
+
+      expect(getProxyConfig).toHaveBeenCalled();
+      expect(fetchWithProxy).toHaveBeenCalledWith(
+        mockRequest.url,
+        expect.objectContaining({
+          headers: expect.objectContaining({
+            "User-Agent": expect.any(String),
+            "Custom-Header": "Value"
+          })
+        }),
+        expect.objectContaining({ hasProxy: false })
+      );
+      expect(result.isError).toBe(false);
+    });
+
+    it("should use proxy when configured", async () => {
+      const mockProxyConfig = {
+        hasProxy: true,
+        httpProxy: 'http://proxy.example.com:8080'
+      };
+      getProxyConfig.mockReturnValue(mockProxyConfig);
+
+      fetchWithProxy.mockResolvedValueOnce({
+        ok: true,
+        text: jest.fn().mockResolvedValueOnce(mockHtml),
+      });
+
+      const result = await Fetcher.html(mockRequest);
+
+      expect(getProxyConfig).toHaveBeenCalled();
+      expect(fetchWithProxy).toHaveBeenCalledWith(
+        mockRequest.url,
+        expect.objectContaining({
+          headers: expect.objectContaining({
+            "User-Agent": expect.any(String),
+            "Custom-Header": "Value"
+          })
+        }),
+        mockProxyConfig
+      );
+      expect(result.isError).toBe(false);
+    });
+
+    it("should pass through proxy configuration errors", async () => {
+      const mockProxyConfig = {
+        hasProxy: true,
+        validationError: 'Invalid proxy configuration'
+      };
+      getProxyConfig.mockReturnValue(mockProxyConfig);
+
+      fetchWithProxy.mockImplementation(() => {
+        throw new Error('Invalid proxy configuration');
+      });
+
+      const result = await Fetcher.html(mockRequest);
+
+      expect(getProxyConfig).toHaveBeenCalled();
+      expect(result).toEqual({
+        content: [
+          {
+            type: "text",
+            text: "Failed to fetch https://example.com: Invalid proxy configuration",
+          },
+        ],
+        isError: true,
+      });
+    });
+
+    it("should apply proxy support to all fetch methods", async () => {
+      const mockProxyConfig = {
+        hasProxy: true,
+        httpsProxy: 'https://secure-proxy.example.com:3128'
+      };
+      getProxyConfig.mockReturnValue(mockProxyConfig);
+
+      fetchWithProxy.mockResolvedValue({
+        ok: true,
+        text: jest.fn().mockResolvedValueOnce('<h1>Test</h1>'),
+        json: jest.fn().mockResolvedValueOnce({ data: 'test' }),
+      });
+
+      // Test HTML method
+      await Fetcher.html(mockRequest);
+      expect(fetchWithProxy).toHaveBeenCalledWith(
+        mockRequest.url,
+        expect.any(Object),
+        mockProxyConfig
+      );
+
+      // Test JSON method
+      await Fetcher.json(mockRequest);
+      expect(fetchWithProxy).toHaveBeenLastCalledWith(
+        mockRequest.url,
+        expect.any(Object),
+        mockProxyConfig
+      );
+
+      // Test TXT method
+      await Fetcher.txt(mockRequest);
+      expect(fetchWithProxy).toHaveBeenLastCalledWith(
+        mockRequest.url,
+        expect.any(Object),
+        mockProxyConfig
+      );
+
+      // Test Markdown method
+      await Fetcher.markdown(mockRequest);
+      expect(fetchWithProxy).toHaveBeenLastCalledWith(
+        mockRequest.url,
+        expect.any(Object),
+        mockProxyConfig
+      );
+    });
+
+    it("should handle proxy-related fetch errors", async () => {
+      const mockProxyConfig = {
+        hasProxy: true,
+        httpProxy: 'http://proxy.example.com:8080'
+      };
+      getProxyConfig.mockReturnValue(mockProxyConfig);
+
+      fetchWithProxy.mockRejectedValueOnce(new Error('Proxy connection failed'));
+
+      const result = await Fetcher.html(mockRequest);
+
+      expect(result).toEqual({
+        content: [
+          {
+            type: "text",
+            text: "Failed to fetch https://example.com: Proxy connection failed",
           },
         ],
         isError: true,
